@@ -17,12 +17,21 @@ jobs:
       contents: read
       packages: write
 
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image_ref: ${{ steps.image-ref.outputs.ref }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Normalize image name
+        id: image-name
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
         uses: docker/login-action@v3
@@ -35,12 +44,13 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.image-name.outputs.name }}
           tags: |
             type=sha
             type=semver,pattern={{version}}
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -51,3 +61,91 @@ jobs:
             APP_VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Generate immutable image reference
+        id: image-ref
+        env:
+          IMAGE_NAME: ${{ steps.image-name.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "ref=${IMAGE_NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+  deploy-recette:
+    name: Deploy to recette
+    needs: image
+    runs-on: ubuntu-latest
+    environment: recette
+
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy to recette
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+        run: |
+          bash scripts/deploy.sh recette "$IMAGE_REF"
+
+      - name: Smoke test recette
+        env:
+          APP_VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          bash scripts/smoke-test.sh "$APP_VERSION"
+
+  deploy-production:
+    name: Deploy to production
+    needs: [image, deploy-recette]
+    runs-on: ubuntu-latest
+    environment: production
+
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy to production
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+        run: |
+          bash scripts/deploy.sh production "$IMAGE_REF"
+
+      - name: Smoke test production
+        env:
+          APP_VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          bash scripts/smoke-test.sh "$APP_VERSION"
+
+      - name: Deployment summary
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+          APP_VERSION: ${{ needs.image.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+          AUTHOR: ${{ github.actor }}
+        run: |
+          echo "## Déploiement en production" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image : \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version : \`${APP_VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit : \`${COMMIT_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Auteur : ${AUTHOR}" >> "$GITHUB_STEP_SUMMARY"
