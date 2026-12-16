@@ -1,0 +1,70 @@
+
+name: Rollback production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version Docker à restaurer (ex: 1.0.0)"
+        required: true
+        type: string
+
+jobs:
+  rollback:
+    name: Rollback to selected version
+    runs-on: ubuntu-latest
+    environment: production
+
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare image reference
+        id: image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify image exists
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          if ! docker pull "$IMAGE_REF"; then
+            echo "::error::Image Docker introuvable : $IMAGE_REF"
+            exit 1
+          fi
+
+      - name: Deploy previous version
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          bash scripts/deploy.sh production "$IMAGE_REF"
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          bash scripts/smoke-test.sh "$VERSION"
+
+      - name: Rollback summary
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "## Rollback production" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image : \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Version restaurée : \`${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Déclenché par : ${GITHUB_ACTOR}" >> "$GITHUB_STEP_SUMMARY"
