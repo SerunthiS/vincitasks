@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   lint:
+    name: Lint (ruff)
     runs-on: ubuntu-latest
 
     steps:
@@ -28,6 +29,7 @@ jobs:
       - run: ruff check .
 
   test:
+    name: Tests (Python ${{ matrix.python-version }})
     needs: lint
     runs-on: ubuntu-latest
 
