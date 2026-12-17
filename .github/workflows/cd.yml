@@ -127,6 +127,7 @@ jobs:
       - name: Deploy to production
         env:
           IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: |
           bash scripts/deploy.sh production "$IMAGE_REF"
 
