@@ -1,1 +1,14 @@
-GITHUB_TOKEN=ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+python - <<'PY'
+from pathlib import Path
+import random
+import string
+
+rng = random.Random(42)
+alphabet = string.ascii_letters + string.digits
+fake_token = "ghp_" + "".join(rng.choices(alphabet, k=36))
+
+Path("test-faux-token.txt").write_text(
+    f"GITHUB_TOKEN={fake_token}\n",
+    encoding="utf-8"
+)
+PY
