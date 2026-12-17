@@ -268,6 +268,123 @@ Deux pistes d'amélioration :
 
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
+### Comparaison Gitleaks et Bandit
+
+Gitleaks et Bandit sont deux outils complémentaires permettant d'identifier des risques de sécurité dans le projet VinciTasks.
+
+**Gitleaks** recherche principalement des secrets potentiellement exposés, notamment dans l'historique Git. Il a identifié une alerte `generic-api-key` dans le fichier `app/config.py`, à la ligne 10.
+
+**Bandit** réalise une analyse statique du code Python afin de détecter des pratiques de programmation potentiellement dangereuses. La règle `B105` permet notamment d'identifier certaines chaînes de caractères codées en dur pouvant correspondre à des mots de passe.
+
+Les résultats des deux outils peuvent se recouper, mais ils ne sont pas nécessairement identiques, car leurs méthodes de détection et leurs périmètres d'analyse sont différents.
+
+### Étape 1 – Inventaire des secrets avec Gitleaks
+
+| Fichier et ligne | Règle Gitleaks | Vrai secret ou faux positif ? | Justification |
+|---|---|---|---|
+| `app/config.py:10` | `generic-api-key` | Secret codé en dur (validité à confirmer) | La variable `STORAGE_SECRET_ACCESS_KEY` contient une valeur directement inscrite dans le code source. Elle ressemble à une clé d'accès au stockage. Il faut vérifier si elle est réellement utilisable ou s'il s'agit d'une valeur fictive du TP. |
+
+
+## Bandit
+| Fichier et ligne | Règle Bandit | Problème détecté | Sévérité |
+|---|---|---|---|
+| `app/config.py:8` | B105 | Clé secrète de l'application codée en dur | Faible |
+| `app/config.py:10` | B105 | Clé secrète de stockage codée en dur | Faible |
+| `wsgi.py:6` | B104 | Écoute sur toutes les interfaces réseau | Moyenne |
+| `app/routes.py:80` | B608 | Risque d'injection SQL | Moyenne |
+| `app/routes.py:88` | B506 | Chargement YAML non sécurisé | Moyenne |
+
+**Bilan Bandit :**
+- 114 lignes de code analysées.
+- 5 alertes détectées.
+- 2 alertes de sévérité faible.
+- 3 alertes de sévérité moyenne.
+- 0 alerte de sévérité élevée.
+
+#### Comparaison Gitleaks et Bandit
+
+Les deux outils ne détectent pas exactement les mêmes problèmes.
+
+Gitleaks analyse les secrets potentiellement exposés dans l'historique Git.
+Il a détecté une clé de stockage dans `app/config.py`, à la ligne 10.
+
+Bandit analyse le code source Python pour identifier des pratiques de
+programmation potentiellement dangereuses. Avec la règle B105, il a
+détecté deux secrets codés en dur : `SECRET_KEY` et
+`STORAGE_SECRET_ACCESS_KEY`.
+
+Les deux outils ont donc détecté la variable `STORAGE_SECRET_ACCESS_KEY`,
+mais Bandit a également identifié une autre clé codée en dur.
+
+### Procédure de rémédiation
+
+La première action à faire c'est de prévenir le responsable technique et le RSSI afin de déclencher la procédure de gestion d'incident.
+
+L'équipe doit identifier/analyser les services utilisant les secrets opposés, puis révoquer (dans les 24h) / désactiver rapidement les identifiants compromis afin d'empêcher toute utilisation non autorisés.
+
+2. Vérification d'un éventuel usage frauduleux
+
+L'équipe de sécurité doit examiner les journaux d'activité des services concernés :
+
+Historique des connexions et des authentifications.
+
+Adresses IP et emplacements inhabituels.
+
+Actions réalisées avec les identifiants compromis.
+
+Accès, modifications ou suppressions de données.
+
+Éventuelles créations de comptes ou de nouvelles clés d'accès.
+
+L'analyse doit couvrir la période d'exposition des secrets, depuis leur introduction dans le dépôt jusqu'à leur révocation.
+
+### Création de nouveaux secrets
+
+Après la désactivation des identifiants compromis, l'équipe doit :
+
+Générer de nouveaux secrets.
+
+Leur attribuer uniquement les permissions nécessaires.
+
+Les stocker dans un gestionnaire de secrets sécurisé.
+
+Mettre à jour la configuration des applications et des services.
+
+Vérifier le bon fonctionnement de l'application.
+
+Les nouveaux secrets ne doivent jamais être ajoutés directement au code source.
+
+Ensuite on corrige le code et supprimer les valeurs codées en dur et utiliser des variables d'environnement ou un gestionnaire de secrets.
+
+4. Correction du code et contrôles
+
+Les valeurs sensibles présentes dans app/config.py doivent être remplacées par une lecture depuis des variables d'environnement ou un gestionnaire de secrets.
+
+L'équipe doit également vérifier que les secrets ne figurent pas dans les fichiers de configuration, les journaux ou les artefacts de déploiement.
+
+Une nouvelle analyse Gitleaks et Bandit doit être réalisée. Des contrôles automatiques seront ajoutés au pipeline CI/CD afin de détecter les futures expositions.
+Avantages :
+
+Réduire l'exposition des secrets dans l'historique du dépôt.
+
+Éviter qu'un utilisateur récupère facilement les anciennes valeurs.
+
+Assainir l'historique du projet.
+
+Risques :
+
+Modification des identifiants des commits.
+
+Nécessité de synchroniser ou de recréer les clones locaux.
+
+Perturbation possible des branches, pull requests et références existantes.
+
+Risque de perte de travail en cas de mauvaise manipulation.
+
+Limites :
+
+La réécriture de l'historique ne garantit pas la disparition des secrets des clones existants, des forks, des caches ou des copies déjà téléchargées.
+
 ## Jour 4 – DAST, non-régression, performance du pipeline
 
 ![alt text](captures/image-15.png)
