@@ -9,19 +9,26 @@ on:
         required: true
         type: string
 
+# Aucun droit par défaut
+permissions: {}
+
 jobs:
   rollback:
     name: Rollback to selected version
     runs-on: ubuntu-latest
     environment: production
 
+    # Permissions nécessaires au rollback
     permissions:
       contents: read
       packages: read
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
 
       - name: Login to GHCR
         uses: docker/login-action@v3
