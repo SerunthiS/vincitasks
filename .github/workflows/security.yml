@@ -2,22 +2,24 @@
 name: Security
 
 on:
-  pull_request:
-    branches:
-      - main
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
-# Aucun droit par défaut au niveau du workflow
 permissions: {}
 
 jobs:
+  # 1. Détection des secrets
   secrets:
-    name: Secrets (gitleaks)
+    name: Secrets (Gitleaks)
     runs-on: ubuntu-latest
 
-    # Permissions minimales du job
     permissions:
       contents: read
 
@@ -33,3 +35,136 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 2. Analyse statique du code
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            semgrep/semgrep \
+            semgrep scan \
+              --config p/python \
+              --config p/owasp-top-ten \
+              --sarif \
+              --output semgrep.sarif
+
+      - name: Upload Semgrep SARIF
+        if: always() && hashFiles('semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+
+  # 3. Analyse de sécurité Python
+  bandit:
+    name: Bandit (Python security)
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Install Bandit
+        run: |
+          python -m pip install bandit
+
+      - name: Run Bandit
+        run: |
+          bandit -r app wsgi.py --severity-level medium
+
+  # 4. Analyse des dépendances et fichiers
+  sca:
+    name: SCA (pip-audit + Trivy)
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Install pip-audit
+        run: |
+          python -m pip install pip-audit
+
+      - name: Audit Python dependencies
+        run: |
+          pip-audit -r requirements.txt
+
+      - name: Scan filesystem with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # 5. Analyse de l'image Docker et SBOM
+  image:
+    name: Docker image security and SBOM
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: |
+          docker build -t vincitasks:security .
+
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: vincitasks:security
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Generate CycloneDX SBOM
+        if: always()
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: vincitasks:security
+          format: cyclonedx
+          output: sbom.cdx.json
+          exit-code: "0"
+
+      - name: Upload SBOM artifact
+        if: always() && hashFiles('sbom.cdx.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: vincitasks-sbom
+          path: sbom.cdx.json
+          retention-days: 90
