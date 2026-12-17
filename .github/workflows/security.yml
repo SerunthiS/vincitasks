@@ -9,19 +9,25 @@ on:
     branches:
       - main
 
-permissions:
-  contents: read
+# Aucun droit par défaut au niveau du workflow
+permissions: {}
 
 jobs:
   secrets:
     name: Secrets (gitleaks)
     runs-on: ubuntu-latest
 
+    # Permissions minimales du job
+    permissions:
+      contents: read
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Scan secrets with Gitleaks
         uses: gitleaks/gitleaks-action@v2
