@@ -1,17 +1,24 @@
 
 # Étape 1 : Build
-FROM python:3.12 AS build
+FROM python:3.12-slim AS build
 
 WORKDIR /app
 
-# Installer les dépendances dans /install
+# Installer les dépendances Python dans /install
 COPY requirements.txt .
+
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
+
 # Étape 2 : Image finale
-FROM python:3.12
+FROM python:3.12-slim
 
 WORKDIR /app
+
+# Mettre à jour les paquets système Debian
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copier uniquement les dépendances installées
 COPY --from=build /install /usr/local
@@ -26,7 +33,7 @@ ENV APP_VERSION=${APP_VERSION}
 # Base de données SQLite
 ENV VINCITASKS_DB=/tmp/vincitasks.db
 
-# Créer un utilisateur non root (UID 10001)
+# Créer un utilisateur non-root (UID 10001)
 RUN useradd --uid 10001 --create-home appuser
 
 USER 10001

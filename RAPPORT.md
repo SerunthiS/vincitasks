@@ -385,6 +385,39 @@ Limites :
 
 La réécriture de l'historique ne garantit pas la disparition des secrets des clones existants, des forks, des caches ou des copies déjà téléchargées.
 
+
+
+
+
+## Étape 12 — Matrice de conformité PSSI
+
+| Règle | Contrôle automatisé | Où dans le pipeline | Preuve produite | Limite ou risque résiduel |
+|---|---|---|---|---|
+| **R1 — Secrets** | Gitleaks : détection automatique des secrets | `security.yml` — job `secrets` | Exécution réussie de Gitleaks dans GitHub Actions | La révocation des secrets exposés sous 24 h n'est pas automatisée. |
+| **R2 — Revue de code** | Protection de `main`, Pull Requests obligatoires et CODEOWNERS | GitHub Rulesets et `.github/CODEOWNERS` | Historique des PR et contrôles de validation | Vérifier qu'une personne distincte approuve chaque changement avant déploiement. |
+| **R3 — Vulnérabilités** | pip-audit et Trivy pour les dépendances et images Docker | `security.yml` — jobs `sca` et `image` | pip-audit : aucune vulnérabilité connue après correction | Le dernier scan Trivy connu signalait encore des vulnérabilités HIGH/CRITICAL dans l'image Docker. |
+| **R4 — Analyse du code** | Bandit et Semgrep : analyse statique de sécurité | `security.yml` — jobs `bandit` et `sast` | Bandit : aucune anomalie après correction ; exécution Semgrep | Vérifier que toutes les anomalies de sévérité moyenne ou supérieure bloquent la pipeline. |
+| **R5 — Sécurité Docker** | Image `python:3.12-slim`, utilisateur non-root et analyse Trivy | `Dockerfile` et `security.yml` — job `image` | Dockerfile et résultats du scan Trivy | Maintenance de l'image de base et absence de vulnérabilités bloquantes à confirmer. |
+| **R6 — SBOM** | Génération d'un SBOM au format CycloneDX | `security.yml` — job `image` | Étape de génération SBOM et artefact GitHub Actions, si produit | Vérifier la génération et la conservation d'un SBOM pour chaque version livrée. |
+| **R7 — Moindre privilège** | Permissions GitHub Actions configurées et utilisation des secrets GitHub | Workflows `.github/workflows/` et paramètres GitHub | Configuration des permissions des workflows | Les droits de tous les comptes techniques et le stockage des secrets restent à vérifier. |
+| **R8 — Dérogations** | Fichier `.trivyignore` contenant une exception fictive commentée | `.trivyignore` | Justification, validation fictive et expiration à 30 jours | Pas de validation RSSI réelle ni de contrôle automatique des expirations. |
+| **R9 — Tests dynamiques** | **Non couverte** : aucun contrôle DAST démontré | Aucun job DAST identifié | Aucune preuve de test dynamique | Ajouter OWASP ZAP sur un environnement de recette avant déploiement en production. |
+| **R10 — Conservation des preuves** | **Non couverte** : rétention de 90 jours non démontrée | GitHub Actions — journaux et artefacts | Journaux et résultats d'exécution disponibles | Configurer et vérifier une conservation d'au moins 90 jours. |
+
+### Conclusion
+
+Le pipeline VinciTasks couvre partiellement les règles R1 à R8 grâce aux contrôles GitHub Actions, Gitleaks, Bandit, Semgrep, pip-audit, Trivy, CODEOWNERS et au fichier `.trivyignore`.
+
+Les règles R9 et R10 ne sont pas encore couvertes ou démontrées.
+
+Les améliorations prioritaires sont :
+- Ajouter un contrôle DAST avec OWASP ZAP.
+- Configurer la conservation des journaux et artefacts pendant au moins 90 jours.
+- Corriger les vulnérabilités HIGH/CRITICAL restantes dans l'image Docker.
+- Vérifier le blocage des anomalies de sécurité et les approbations requises.
+- Formaliser la validation RSSI et le suivi des exceptions.
+
+
 ## Jour 4 – DAST, non-régression, performance du pipeline
 
 ![alt text](captures/image-15.png)
