@@ -87,19 +87,21 @@ Un workflow .github/workflows/ci.yml a été créé pour automatiser les contrô
 
 Il comprend trois vérifications principales :
 
-Contrôle
+- Contrôle
 
-Objectif
+- Objectif
 
-Ruff
+- Ruff
 
-Vérifier la qualité et le style du code Python
 
-Tests Python 3.11
 
-Vérifier le fonctionnement de l'application sous Python 3.11
+- Vérifier la qualité et le style du code Python
 
-Tests Python 3.12
+- Tests Python 3.11
+
+- Vérifier le fonctionnement de l'application sous - Python 3.11
+
+- Tests Python 3.12
 
 Vérifier le fonctionnement sous Python 3.12
 
@@ -389,36 +391,473 @@ La réécriture de l'historique ne garantit pas la disparition des secrets des c
 
 
 
+# TP3C — Sécurisation du pipeline CI/CD VinciTasks
+
+---
+
+## Étape 7 — Mise en place du pipeline de sécurité
+
+### 7.1. Objectif
+
+Créer un workflow GitHub Actions permettant d'automatiser les analyses de sécurité du projet.
+
+Le workflow est défini dans :
+
+`.github/workflows/security.yml`
+
+### 7.2. Organisation du workflow
+
+Le pipeline contient cinq jobs de sécurité.
+
+| Job | Outil | Fonction |
+|---|---|---|
+| `secrets` | Gitleaks | Détecter les secrets présents dans le dépôt. |
+| `sast` | Semgrep | Rechercher des vulnérabilités dans le code et les configurations. |
+| `bandit` | Bandit | Analyser la sécurité du code Python. |
+| `sca` | pip-audit et Trivy | Vérifier les dépendances et les fichiers du projet. |
+| `image` | Docker et Trivy | Analyser l'image Docker et générer un SBOM. |
+
+Le workflow est configuré pour s'exécuter notamment lors des Pull Requests vers `main`, des pushs vers `main`, selon une planification hebdomadaire et manuellement.
+
+### 7.3. Exécution du pipeline
+
+Une Pull Request de sécurité a été ouverte :
+
+**PR #24 — `security: finalisation des scans de securite`**
+
+Les premières exécutions ont montré les résultats suivants :
+
+| Contrôle | Résultat initial |
+|---|---|
+| Gitleaks | Réussi |
+| Semgrep | Job réussi, avec cinq alertes remontées dans Code Scanning |
+| Bandit | Échec |
+| pip-audit / SCA | Échec |
+| Scan image Docker / SBOM | Échec |
+
+Les échecs ont permis d'identifier les vulnérabilités à traiter lors des étapes suivantes.
+
+### 7.4. Analyse des résultats
+
+Les contrôles ont mis en évidence trois catégories de risques :
+
+1. Des vulnérabilités dans le code Python.
+2. Des dépendances Python présentant des vulnérabilités connues.
+3. Des vulnérabilités dans les composants de l'image Docker.
+
+Les alertes Semgrep concernaient notamment l'utilisation de références d'actions GitHub modifiables, qui devraient être épinglées à des références immuables.
+
+---
+
+## Étape 8 — Analyse des vulnérabilités détectées
+
+### 8.1. Analyse Bandit
+
+La commande utilisée est :
+
+```bash
+bandit -r app wsgi.py --severity-level medium
+```
+
+Trois problèmes ont été identifiés.
+
+| Identifiant | Fichier | Problème | Risque |
+|---|---|---|---|
+| B608 | `app/routes.py` | Construction d'une requête SQL par concaténation | Injection SQL |
+| B506 | `app/routes.py` | Chargement YAML non sécurisé | Exécution de code ou création d'objets dangereux |
+| B104 | `wsgi.py` | Écoute sur `0.0.0.0` | Exposition du serveur de développement |
+
+Le fichier `wsgi.py` activait également le mode debug de Flask, ce qui constituait un risque supplémentaire.
+
+### 8.2. Analyse des dépendances avec pip-audit
+
+Commande exécutée :
+
+```bash
+pip-audit -r requirements.txt
+```
+
+**Résultat initial :**
+
+```text
+Found 25 known vulnerabilities in 4 packages
+```
+
+Les dépendances concernées étaient :
+
+| Package | Version vulnérable | Version corrective retenue |
+|---|---|---|
+| Flask | 3.0.3 | 3.1.3 |
+| Werkzeug | 3.0.3 | 3.1.9 |
+| Jinja2 | 3.1.4 | 3.1.6 |
+| Requests | 2.31.0 | 2.33.0 |
+
+Le rapport affichait 25 signalements, comprenant plusieurs répétitions d'identifiants de vulnérabilités.
+
+### 8.3. Analyse de l'image Docker avec Trivy
+
+L'analyse initiale de l'image Docker a signalé :
+
+- **210 vulnérabilités HIGH**.
+- **2 vulnérabilités CRITICAL**.
+- **212 vulnérabilités HIGH/CRITICAL au total**.
+
+Ces vulnérabilités concernaient notamment des bibliothèques et composants système présents dans l'image.
+
+La correction des dépendances Python ne suffit pas à supprimer automatiquement ces vulnérabilités système.
+
+### 8.4. Priorisation
+
+Les corrections ont été organisées selon les risques :
+
+- Corriger les vulnérabilités exploitables dans le code applicatif.
+- Mettre à jour les dépendances Python vulnérables.
+- Réexaminer l'image Docker et ses composants système.
+- Traiter les alertes restantes du pipeline.
+
+---
+
+## Étape 9 — Correction des vulnérabilités avec TDD
+
+- **RED :** écrire les tests et constater leur échec sur le code vulnérable.
+- **GREEN :** corriger le code et vérifier que les tests réussissent.
+
+Les tests ont été ajoutés dans :
+
+`tests/test_security.py`
+
+![alt text](captures/image-17.png)
+![alt text](captures/image-18.png)
+![alt text](captures/image-19.png)
+![alt text](captures/image-20.png)
+### 9.2. Phase RED — Avant correction
+
+Trois tests de non-régression ont été créés.
+
+| Test | Comportement attendu | Résultat avant correction |
+|---|---|---|
+| `test_recherche_injection_sql` | Une injection SQL ne doit retourner aucune tâche | Échec : une tâche était retournée |
+| `test_import_yaml_dangereux` | Un document YAML dangereux doit être refusé avec HTTP 400 | Échec : HTTP 201 et exécution de la commande de démonstration |
+| `test_serveur_developpement_securise` | Debug désactivé et écoute limitée à l'interface locale | Échec : `debug=True` |
+
+Commande :
+
+```bash
+pytest -v tests/test_security.py
+```
+
+**Résultat :**
+
+```text
+3 failed in 0.24s
+```
+
+### 9.3. Correction B608 — Injection SQL
+
+**Ancien code :**
+
+```python
+query = "SELECT * FROM tasks WHERE title LIKE '%" + q + "%'"
+rows = get_db().execute(query).fetchall()
+```
+
+La valeur fournie par l'utilisateur était directement concaténée dans la requête SQL.
+
+**Nouveau code :**
+
+```python
+query = "SELECT * FROM tasks WHERE title LIKE ?"
+rows = get_db().execute(query, (f"%{q}%",)).fetchall()
+```
+
+L'utilisation d'une requête paramétrée empêche que la saisie utilisateur soit interprétée comme une partie de la syntaxe SQL.
+
+### 9.4. Correction B506 — Import YAML dangereux
+
+**Ancien code :**
+
+```python
+data = yaml.load(request.get_data(as_text=True), Loader=yaml.Loader)
+```
+
+**Nouveau code :**
+
+```python
+try:
+    data = yaml.safe_load(request.get_data(as_text=True))
+except yaml.YAMLError:
+    return {"error": "Document YAML invalide"}, 400
+```
+
+La fonction `safe_load()` empêche le chargement des objets Python dangereux pris en charge par le chargeur non sécurisé.
+
+Les documents YAML non valides sont refusés avec une réponse HTTP 400.
+
+### 9.5. Correction B104 — Serveur Flask
+
+**Ancien code :**
+
+```python
+app.run(host="0.0.0.0", port=8000, debug=True)
+```
+
+**Nouveau code :**
+
+```python
+app.run(host="127.0.0.1", port=8000, debug=False)
+```
+
+Le serveur de développement n'écoute plus sur toutes les interfaces réseau et son mode debug est désactivé.
+
+Cette modification concerne le serveur de développement Flask et non la configuration Gunicorn du conteneur Docker.
+
+### 9.6. Phase GREEN — Après correction
+
+Commande :
+
+```bash
+pytest -v
+```
+
+**Résultat obtenu :**
+
+```text
+11 passed in 0.44s
+```
+
+Les trois tests de sécurité ont réussi, ainsi que les tests fonctionnels existants.
+
+Vérification Ruff :
+
+```bash
+ruff check .
+```
+
+Résultat :
+
+```text
+All checks passed!
+```
+
+Vérification Bandit :
+
+```bash
+bandit -r app wsgi.py --severity-level medium
+```
+
+Résultat :
+
+```text
+No issues identified.
+```
+
+Bandit n'a détecté aucun problème dans le périmètre analysé après correction.
+
+**Bilan :** les trois vulnérabilités Python identifiées ont été corrigées et les tests de non-régression ont confirmé l'efficacité des modifications.
+
+---
+
+![alt text](captures/image-21.png)
+![alt text](captures/image-22.png)
+![alt text](captures/image-23.png)
+![alt text](captures/image-24.png)
+![alt text](captures/image-25.png)
+
+## Étape 10 — Mise à jour des dépendances
+
+### 10.2. Versions avant et après correction
+
+Le fichier `requirements.txt` a été modifié.
+
+| Dépendance | Avant | Après |
+|---|---|---|
+| Flask | 3.0.3 | 3.1.3 |
+| Werkzeug | 3.0.3 | 3.1.9 |
+| Jinja2 | 3.1.4 | 3.1.6 |
+| Gunicorn | 22.0.0 | 22.0.0 |
+| PyYAML | 6.0.2 | 6.0.2 |
+| Requests | 2.31.0 | 2.33.0 |
+
+### 10.3. Installation
+
+Commande :
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Les nouvelles versions de Flask, Werkzeug, Jinja2 et Requests ont été installées avec succès.
+
+### 10.4. Vérification des dépendances
+
+Commande :
+
+```bash
+python -m pip check
+```
+
+Résultat :
+
+```text
+No broken requirements found.
+```
+
+Aucune incompatibilité entre les dépendances installées n'a été détectée.
+
+### 10.5. Nouvel audit de sécurité
+
+Commande :
+
+```bash
+pip-audit -r requirements.txt
+```
+
+Résultat :
+
+```text
+No known vulnerabilities found
+```
+
+| Indicateur | Avant | Après |
+|---|---|---|
+| Signalements pip-audit | 25 | 0 |
+| Packages concernés | 4 | 0 |
+| Tests Pytest | À vérifier dans l'état initial | 11 réussis après correction |
+| Ruff | Une erreur F401 corrigée | Tous les contrôles réussis |
+| Bandit | 3 problèmes signalés | Aucun problème détecté |
+
+**Bilan :** les mises à jour ont supprimé les vulnérabilités connues signalées par pip-audit, sans provoquer de régression dans les tests.
+
+---
+
+## Étape 11 — Documentation d'une exception Trivy
+
+### 11.1. Objectif
+
+Créer un fichier `.trivyignore` afin de démontrer la documentation d'une exception de sécurité conformément à la règle R8 de la PSSI VinciTasks.
+
+La règle R8 impose que toute dérogation soit :
+
+- Justifiée.
+- Validée par le RSSI.
+- Limitée à 30 jours maximum.
+
+### 11.2. Création du fichier
+
+Le fichier `.trivyignore` a été créé à la racine du dépôt.
+
+Une exception fictive commentée a été utilisée pour démontrer le format attendu sans masquer une véritable vulnérabilité.
+
+Exemple de documentation :
+
+```text
+# EXEMPLE FICTIF — EXCEPTION NON ACTIVE
+# Identifiant : CVE-2026-12345 (fictif)
+# Justification : aucun correctif applicable disponible dans cet exemple.
+# Mesure compensatoire : surveillance et restriction des acces.
+# Valide par : Responsable securite (validation fictive)
+# Date de validation : 2026-12-18
+# Date d'expiration : 2027-01-17
+# Regle R8 : duree maximale de 30 jours.
+#
+# CVE-2026-12345
+```
+
+L'identifiant de CVE est commenté : aucune exception réelle n'est activée par cet exemple.
+
+### 11.3. Risques et limites
+
+Le fichier démontre la méthode de documentation d'une dérogation, mais il ne remplace pas :
+
+- Une validation réelle du RSSI.
+- Une analyse de risque.
+- Un contrôle automatique des dates d'expiration.
+- Une réévaluation de la vulnérabilité avant la fin de la dérogation.
+
+**Bilan :** le format d'exception demandé a été documenté, conformément à l'objectif pédagogique de l'étape 11.
+
+---
+
 ## Étape 12 — Matrice de conformité PSSI
+
+Pour chaque règle, la matrice présente :
+
+- Le contrôle automatisé.
+- Son emplacement dans le pipeline.
+- La preuve produite.
+- Les limites et risques résiduels.
+
+### 12.2. Matrice de conformité
 
 | Règle | Contrôle automatisé | Où dans le pipeline | Preuve produite | Limite ou risque résiduel |
 |---|---|---|---|---|
-| **R1 — Secrets** | Gitleaks : détection automatique des secrets | `security.yml` — job `secrets` | Exécution réussie de Gitleaks dans GitHub Actions | La révocation des secrets exposés sous 24 h n'est pas automatisée. |
-| **R2 — Revue de code** | Protection de `main`, Pull Requests obligatoires et CODEOWNERS | GitHub Rulesets et `.github/CODEOWNERS` | Historique des PR et contrôles de validation | Vérifier qu'une personne distincte approuve chaque changement avant déploiement. |
-| **R3 — Vulnérabilités** | pip-audit et Trivy pour les dépendances et images Docker | `security.yml` — jobs `sca` et `image` | pip-audit : aucune vulnérabilité connue après correction | Le dernier scan Trivy connu signalait encore des vulnérabilités HIGH/CRITICAL dans l'image Docker. |
-| **R4 — Analyse du code** | Bandit et Semgrep : analyse statique de sécurité | `security.yml` — jobs `bandit` et `sast` | Bandit : aucune anomalie après correction ; exécution Semgrep | Vérifier que toutes les anomalies de sévérité moyenne ou supérieure bloquent la pipeline. |
-| **R5 — Sécurité Docker** | Image `python:3.12-slim`, utilisateur non-root et analyse Trivy | `Dockerfile` et `security.yml` — job `image` | Dockerfile et résultats du scan Trivy | Maintenance de l'image de base et absence de vulnérabilités bloquantes à confirmer. |
-| **R6 — SBOM** | Génération d'un SBOM au format CycloneDX | `security.yml` — job `image` | Étape de génération SBOM et artefact GitHub Actions, si produit | Vérifier la génération et la conservation d'un SBOM pour chaque version livrée. |
-| **R7 — Moindre privilège** | Permissions GitHub Actions configurées et utilisation des secrets GitHub | Workflows `.github/workflows/` et paramètres GitHub | Configuration des permissions des workflows | Les droits de tous les comptes techniques et le stockage des secrets restent à vérifier. |
-| **R8 — Dérogations** | Fichier `.trivyignore` contenant une exception fictive commentée | `.trivyignore` | Justification, validation fictive et expiration à 30 jours | Pas de validation RSSI réelle ni de contrôle automatique des expirations. |
-| **R9 — Tests dynamiques** | **Non couverte** : aucun contrôle DAST démontré | Aucun job DAST identifié | Aucune preuve de test dynamique | Ajouter OWASP ZAP sur un environnement de recette avant déploiement en production. |
-| **R10 — Conservation des preuves** | **Non couverte** : rétention de 90 jours non démontrée | GitHub Actions — journaux et artefacts | Journaux et résultats d'exécution disponibles | Configurer et vérifier une conservation d'au moins 90 jours. |
+| **R1 — Secrets** | Gitleaks | `security.yml`, job `secrets` | Exécution Gitleaks réussie | La révocation sous 24 h n'est pas automatisée. |
+| **R2 — Revue de code** | Pull Requests obligatoires, Rulesets, CODEOWNERS | GitHub Rulesets et `.github/CODEOWNERS` | Historique des PR et approbations | Vérifier l'approbation par une personne distincte avant production. |
+| **R3 — Vulnérabilités** | pip-audit et Trivy | Jobs `sca` et `image` | pip-audit : zéro vulnérabilité connue | Des vulnérabilités HIGH/CRITICAL ont été signalées dans l'image Docker lors du dernier scan connu. |
+| **R4 — Analyse statique** | Bandit et Semgrep | Jobs `bandit` et `sast` | Bandit : aucun problème après correction ; Semgrep exécuté | Vérifier que toutes les anomalies moyennes ou supérieures bloquent le pipeline. |
+| **R5 — Conteneurs** | Image slim, utilisateur non-root et Trivy | `Dockerfile` et job `image` | Dockerfile et journaux Trivy | Maintenance de l'image de base et sécurité de l'image finale à confirmer. |
+| **R6 — SBOM** | Génération CycloneDX | Job `image` | Étape SBOM configurée | Production et conservation du SBOM pour chaque version livrée à confirmer. |
+| **R7 — Moindre privilège** | Permissions GitHub Actions configurées | Workflows et paramètres GitHub | Configuration des permissions | Vérification globale des comptes techniques et des secrets encore nécessaire. |
+| **R8 — Dérogations** | `.trivyignore` avec exception fictive commentée | `.trivyignore` | Justification, validation fictive et date d'expiration | Absence de validation RSSI réelle et de contrôle automatique des expirations. |
+| **R9 — Tests dynamiques** | **Non couverte** | Aucun job DAST identifié | Aucune preuve DAST | Ajouter OWASP ZAP sur l'environnement de recette avant production. |
+| **R10 — Conservation des preuves** | **Non couverte à ce stade de la démonstration** | GitHub Actions | Journaux disponibles | Vérifier et configurer une rétention d'au moins 90 jours pour les journaux et preuves. |
 
-### Conclusion
+### 12.3. Analyse de conformité
 
-Le pipeline VinciTasks couvre partiellement les règles R1 à R8 grâce aux contrôles GitHub Actions, Gitleaks, Bandit, Semgrep, pip-audit, Trivy, CODEOWNERS et au fichier `.trivyignore`.
+Les règles R1 à R8 sont prises en compte par des contrôles ou des mécanismes de sécurité, mais leur conformité complète n'est pas systématiquement démontrée.
 
-Les règles R9 et R10 ne sont pas encore couvertes ou démontrées.
+Les règles R9 et R10 nécessitent des actions complémentaires.
 
-Les améliorations prioritaires sont :
-- Ajouter un contrôle DAST avec OWASP ZAP.
-- Configurer la conservation des journaux et artefacts pendant au moins 90 jours.
-- Corriger les vulnérabilités HIGH/CRITICAL restantes dans l'image Docker.
-- Vérifier le blocage des anomalies de sécurité et les approbations requises.
-- Formaliser la validation RSSI et le suivi des exceptions.
+**R9 — Tests dynamiques :** ajouter un job DAST avec OWASP ZAP afin d'analyser l'application exécutée sur un environnement de recette.
+
+**R10 — Conservation des preuves :** vérifier la configuration de rétention des journaux GitHub Actions et des artefacts, puis garantir une conservation d'au moins 90 jours.
+
+**Bilan :** la matrice permet de distinguer les contrôles déjà mis en place, les preuves disponibles et les points nécessitant des améliorations.
+
+---
+
+## 3. Synthèse des résultats du TP3C
+
+| Étape | Travail réalisé | Résultat |
+|---|---|---|
+| 7 | Pipeline de sécurité GitHub Actions | 5 jobs configurés |
+| 8 | Analyse des vulnérabilités | 3 problèmes Bandit, 25 signalements pip-audit et 212 vulnérabilités HIGH/CRITICAL dans l'image initiale |
+| 9 | Corrections de sécurité et tests TDD | 3 tests de sécurité réussis ; 11 tests au total |
+| 10 | Mise à jour des dépendances | 0 vulnérabilité connue signalée par pip-audit |
+| 11 | Documentation d'une exception | `.trivyignore` avec exemple fictif commenté |
+| 12 | Matrice de conformité PSSI | R1 à R8 partiellement prises en compte ; R9 et R10 non démontrées |
+
+### Résultats finaux des vérifications locales
+
+```text
+pytest -v
+11 passed in 0.44s
+
+ruff check .
+All checks passed!
+
+pip-audit -r requirements.txt
+No known vulnerabilities found
+
+python -m pip check
+No broken requirements found.
+
+bandit -r app wsgi.py --severity-level medium
+No issues identified.
+```
+
+Ces résultats démontrent la validation locale du code Python et des dépendances mises à jour.
+
+Ils ne constituent pas une validation complète de la sécurité de l'image Docker ou de l'ensemble des contrôles de déploiement.
+
+---
 
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
 
+
+## Autres captures
+
 ![alt text](captures/image-15.png)
 ![alt text](captures/image-16.png)
+
