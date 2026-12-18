@@ -7,3 +7,7 @@ __pycache__
 .pytest_cache
 .ruff_cache
 .env
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
